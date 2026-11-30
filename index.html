@@ -25,6 +25,10 @@
         <button id="audioButton" class="button button-accent" type="button">
           <span class="status-dot"></span><span id="audioButtonLabel">Включить звук</span>
         </button>
+        <button id="exportJsonButton" class="button button-ghost" type="button">Сохранить проект</button>
+        <button id="importProjectButton" class="button button-ghost" type="button">Открыть проект</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden />
+        <button id="openTableButton" class="button button-primary" type="button">Таблица и расчёт →</button>
       </div>
     </header>
 
@@ -252,10 +256,6 @@
         </div>
         <div class="total-metric"><span>Суммарное натяжение</span><strong id="totalTension">—</strong><small id="totalMass">—</small></div>
         <div class="total-metric"><span>Струн с высокой нагрузкой</span><strong id="highLoadCount">—</strong><small>выше 60% ориентира прочности</small></div>
-        <div class="build-actions">
-          <button id="openTableButton" class="button button-primary" type="button">Таблица и расчёт →</button>
-          <button id="exportJsonButton" class="button button-ghost" type="button">Сохранить проект</button>
-        </div>
       </section>
 
       <p class="model-note"><strong>Честно о модели.</strong> Частоты и натяжение рассчитываются для идеальной сплошной струны. Коробка моделируется по модам воздушной полости; жёсткость деки, древесина, щели и резонансные отверстия требуют отдельной калибровки по прототипу.</p>
@@ -270,8 +270,6 @@
         <div id="dialogSummary"></div>
         <div class="dialog-actions">
           <button id="exportCsvButton" class="button button-secondary" type="button">Экспорт CSV</button>
-          <button id="exportDialogJsonButton" class="button button-ghost" type="button">Проект JSON</button>
-          <label class="button button-ghost file-button">Открыть JSON<input id="importFile" type="file" accept="application/json,.json" /></label>
         </div>
       </div>
       <div class="table-scroll">

@@ -312,6 +312,12 @@ tr.is-selected td { background: #2a2d22; }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px); background: #262c24; color: #f0ede2; border: 1px solid #3c443a; padding: 11px 18px; border-radius: 7px; box-shadow: 0 8px 30px rgba(0,0,0,.45); font-size: 11px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 
+@media (max-width: 1650px) {
+  .app-header { grid-template-columns: 1fr; align-items: center; row-gap: 12px; column-gap: 0; }
+  .brand { justify-self: start; }
+  .header-actions { grid-column: 1; justify-self: center; width: 100%; flex-wrap: wrap; justify-content: center; }
+}
+
 @media (max-width: 1180px) {
   .workspace { grid-template-columns: minmax(480px, 1fr) 320px; }
   .scheme-panel { width: calc(100% - 340px); }

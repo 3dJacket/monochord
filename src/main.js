@@ -1454,7 +1454,7 @@ function bindEvents() {
 
   $('exportCsvButton').addEventListener('click', exportCsv);  $('dialogExportCsvButton').addEventListener('click', exportCsv);
   $('exportJsonButton').addEventListener('click', exportJson);
-  $('exportDialogJsonButton').addEventListener('click', exportJson);
+  $('importProjectButton').addEventListener('click', () => $('importFile').click());
   $('importFile').addEventListener('change', async () => {
     const file = $('importFile').files[0];
     if (!file) return;
