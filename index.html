@@ -44,7 +44,7 @@
           </div>
 
           <div class="string-stage">
-            <canvas id="stringCanvas" aria-label="30 струн монохорда. Проведите курсором поперёк струн для игры."></canvas>
+            <canvas id="stringCanvas" aria-label="Струны монохорда. Щёлкните по струне или проведите с зажатой левой кнопкой мыши."></canvas>
           </div>
 
           <div class="instrument-footer">
@@ -63,13 +63,14 @@
               <span id="tensionLegend" class="tension-legend" hidden title="Синий — слабо, зелёный — рабочие 70 Н, красный — перегруз">
                 <span>20</span><i class="bar"></i><span>140 Н</span>
               </span>
-              <label class="switch-control">
+              <label class="switch-control" style="display:none">
+                <!-- Наведение отключено: HOVER_PLAY_ENABLED = false в src/string-field.js. -->
                 <input id="hoverPlay" type="checkbox" checked />
                 <span>Играть наведением</span>
               </label>
             </div>
           </div>
-          <p class="play-hint"><span class="mouse-icon" aria-hidden="true"></span> Наведение — струна звучит под курсором. ЛКМ — ведёте по струнам и щиплете пройденные. ПКМ — оттяжка и щипок, пробел — демпфер.</p>
+          <p class="play-hint"><span class="mouse-icon" aria-hidden="true"></span> ЛКМ — щипок по струне или проход по нескольким. ПКМ — оттяжка и щипок, пробел — демпфер.</p>
         </section>
 
         <aside class="controls-panel">

@@ -1,5 +1,12 @@
 import { clamp, noteLabel } from './physics.js';
 
+/**
+ * Игра наведением временно отключена; весь код «смычковых» голосов сохранён.
+ * Чтобы вернуть: HOVER_PLAY_ENABLED = true, показать #hoverPlay в index.html
+ * и вернуть фразу про наведение в .play-hint.
+ */
+const HOVER_PLAY_ENABLED = false;
+
 export class StringField {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
@@ -238,7 +245,7 @@ export class StringField {
         this.hoverIndex = index;
       }
 
-      if (this.state?.hoverPlay && this.audioReady) {
+      if (HOVER_PLAY_ENABLED && this.state?.hoverPlay && this.audioReady) {
         this.triggerExcite(index, point, strength, event.timeStamp);
       }
 
