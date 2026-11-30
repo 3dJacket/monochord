@@ -7,6 +7,13 @@ import { clamp, noteLabel } from './physics.js';
  */
 const HOVER_PLAY_ENABLED = false;
 
+/**
+ * Оттяжка правой кнопкой временно отключена; код оттяжки и щипка на отпускание
+ * сохранён целиком. Чтобы вернуть: RMB_PULL_ENABLED = true и вернуть пункт «ПКМ»
+ * в .play-hint и README.
+ */
+const RMB_PULL_ENABLED = false;
+
 export class StringField {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
@@ -178,6 +185,10 @@ export class StringField {
       const point = this.eventPoint(event);
       const index = this.hitTest(point.x, point.y);
       if (index === null) return;
+      if (event.button === 2 && !RMB_PULL_ENABLED) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
       this.pointerDown = true;
       this.cursor = point;
