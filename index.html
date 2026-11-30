@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#121410" />
+    <meta name="description" content="Интерактивная лаборатория 30-струнного монохорда: строй, натяжение, мензура и резонансы корпуса." />
+    <title>Монохорд — лаборатория строя</title>
+  </head>
+  <body>
+    <header class="app-header">
+      <a class="brand" href="./" aria-label="Монохорд — на главную">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span><strong>МОНОХОРД</strong><small>лаборатория строя · <span id="brandStrings">30 струн</span></small></span>
+      </a>
+      <div class="header-actions">
+        <label class="preset-control">
+          <span>Быстрый старт</span>
+          <select id="presetSelect" aria-label="Готовый строй"></select>
+        </label>
+        <label class="volume-control" title="Общая громкость">
+          <span aria-hidden="true">◖))</span>
+          <input id="masterVolume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Общая громкость" />
+        </label>
+        <button id="audioButton" class="button button-accent" type="button">
+          <span class="status-dot"></span><span id="audioButtonLabel">Включить звук</span>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <div class="workspace">
+        <section class="instrument-panel">
+          <div class="instrument-heading">
+            <div>
+              <span class="eyebrow">ИГРОВАЯ ПОВЕРХНОСТЬ</span>
+              <h1 id="tuningTitle">Пентатоника C</h1>
+            </div>
+            <div class="instrument-heading-meta">
+              <span id="rangeLabel">C2 — C4</span>
+              <span id="tuningSystem">равномерный темперированный строй</span>
+            </div>
+          </div>
+
+          <div class="string-stage">
+            <canvas id="stringCanvas" aria-label="30 струн монохорда. Проведите курсором поперёк струн для игры."></canvas>
+          </div>
+
+          <div class="instrument-footer">
+            <div class="transport">
+              <span class="transport-label">Провести по всем</span>
+              <button id="playUpButton" class="button button-primary arrow-button" type="button" title="Провести снизу вверх: с 1-й струны по последнюю" aria-label="Провести снизу вверх">↑</button>
+              <button id="playDownButton" class="button button-primary arrow-button" type="button" title="Провести сверху вниз: с последней струны по 1-ю" aria-label="Провести сверху вниз">↓</button>
+              <button id="playSelectedButton" class="button button-ghost" type="button">Выбранная</button>
+              <button id="stopButton" class="button button-ghost" type="button">Тишина</button>
+            </div>
+            <div class="instrument-switches">
+              <label class="switch-control">
+                <input id="tensionColors" type="checkbox" />
+                <span>Натяжение цветом</span>
+              </label>
+              <span id="tensionLegend" class="tension-legend" hidden title="Синий — слабо, зелёный — рабочие 70 Н, красный — перегруз">
+                <span>20</span><i class="bar"></i><span>140 Н</span>
+              </span>
+              <label class="switch-control">
+                <input id="hoverPlay" type="checkbox" checked />
+                <span>Играть наведением</span>
+              </label>
+            </div>
+          </div>
+          <p class="play-hint"><span class="mouse-icon" aria-hidden="true"></span> Наведение — струна звучит под курсором. ЛКМ — ведёте по струнам и щиплете пройденные. ПКМ — оттяжка и щипок, пробел — демпфер.</p>
+        </section>
+
+        <aside class="controls-panel">
+          <section class="control-section">
+            <div class="section-title"><span>01</span><h2>Строй и струны</h2><button id="toggleTuningSection" class="section-toggle" type="button" data-collapse="tuning" aria-expanded="true" title="Свернуть раздел" aria-label="Свернуть раздел 01"></button></div>
+            <label class="field count-field"><span>Количество струн</span><input id="stringCount" type="number" min="1" max="40" step="1" value="40" /></label>
+            <div class="form-grid form-grid-3">
+              <label class="field"><span>Тоника</span><select id="rootSelect"></select></label>
+              <label class="field field-wide"><span>Лад</span><select id="scaleSelect"></select></label>
+              <label class="field"><span>Октавы</span><select id="octavesSelect"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>
+            </div>
+            <button id="applyTuningButton" class="button button-secondary button-full" type="button">Разложить на 30 струн</button>
+            <div class="form-grid form-grid-2 compact-top">
+              <label class="field"><span>Мензура <small>мм</small></span><input id="scaleLength" type="number" min="200" max="2000" step="10" value="750" /></label>
+              <label class="field"><span>Частота настройки <small>Гц</small></span><input id="a4Frequency" type="number" min="415" max="466" step="1" value="440" /></label>
+            </div>
+            <label class="field"><span>Материал всех струн</span><select id="materialSelect"></select></label>
+            <label class="option-toggle">
+              <input id="woundToggle" type="checkbox" checked />
+              <span>Струны с намоткой</span>
+            </label>
+            <label class="field compact-top"><span>Обмотка басов</span><select id="wrapMaterialSelect"></select></label>
+            <label class="field compact-top"><span>Строгость строя <small>предел B</small></span><select id="bTarget">
+              <option value="0.00005">максимальная · 5·10⁻⁵</option>
+              <option value="0.0001" selected>чистая · 1·10⁻⁴</option>
+              <option value="0.0002">обычная · 2·10⁻⁴</option>
+              <option value="0.0005">тёплая · 5·10⁻⁴</option>
+            </select></label>
+            <div class="inline-control">
+              <label class="field"><span>Сердечник всех <small>мм</small></span><input id="globalGauge" type="number" min="0.05" max="2" step="0.01" value="0.3" /></label>
+              <button id="applyGaugeButton" class="button button-ghost" type="button">Применить</button>
+            </div>
+            <label class="field compact-top"><span>Расстройка унисона <small>± центы</small></span><input id="unisonSpread" type="number" min="0" max="20" step="0.1" value="2.5" /></label>
+            <button id="solveAllButton" class="button button-secondary button-full" type="button">Подобрать калибры под строй</button>
+          </section>
+
+          <section class="control-section selected-section">
+            <div class="section-title"><span>02</span><h2>Струна <b id="selectedStringNumber">01</b></h2>
+              <div class="string-nav" role="group" aria-label="Переключение струн">
+                <button id="nextStringButton" class="icon-button nav-button" type="button" title="Следующая струна: выше по списку" aria-label="Следующая струна">↑</button>
+                <button id="selectedPlayIcon" class="icon-button" type="button" title="Сыграть выбранную струну" aria-label="Сыграть выбранную струну">▶</button>
+                <button id="prevStringButton" class="icon-button nav-button" type="button" title="Предыдущая струна: ниже по списку" aria-label="Предыдущая струна">↓</button>
+              </div>
+              <button id="toggleSelectedSection" class="section-toggle" type="button" data-collapse="selected" aria-expanded="true" title="Свернуть раздел" aria-label="Свернуть раздел 02"></button>
+            </div>
+            <div class="form-grid form-grid-2">
+              <label class="field"><span>Нота</span><select id="selectedNote"></select></label>
+              <label class="field"><span>Сдвиг <small>центы</small></span><input id="selectedCents" type="number" min="-60" max="60" step="0.1" value="0" /></label>
+            </div>
+            <div class="form-grid form-grid-2 compact-top">
+              <label class="field"><span>Тип струны</span><select id="stringKind"><option value="plain">Голая</option><option value="wound">Обвитая</option></select></label>
+              <label class="field"><span>Сердечник <small>мм</small></span><input id="selectedCore" type="number" min="0.05" max="2" step="0.01" value="0.3" /></label>
+            </div>
+            <div class="inline-control">
+              <label class="field"><span>Обмотка <small>мм</small></span><input id="selectedWrap" type="number" min="0" max="1.5" step="0.01" value="0" /></label>
+              <button id="solveSelectedButton" class="button button-ghost" type="button">Подобрать</button>
+            </div>
+            <dl class="metrics-grid">
+              <div><dt>Частота</dt><dd id="selectedFrequency">—</dd></div>
+              <div><dt>Натяжение</dt><dd id="selectedTension">—</dd></div>
+              <div><dt>Ингармоничность B</dt><dd id="selectedInharmonicity">—</dd></div>
+              <div><dt>Общий диаметр</dt><dd id="selectedTotal">—</dd></div>
+            </dl>
+            <div class="load-row"><span id="loadLabel">Нагрузка на материал</span><span id="loadPercent">—</span></div>
+            <div class="load-track"><i id="loadBar"></i></div>
+            <p id="loadAdvice" class="microcopy">Оценка для выбранной геометрии струны.</p>
+            <div id="selectedWarnings" class="warnings"></div>
+            <p class="microcopy">Ctrl+C / Ctrl+V — копировать струну целиком, Ctrl+Shift+V — только калибр.</p>
+          </section>
+
+          <section class="control-section" id="bodySection">
+            <div class="section-title"><span>03</span><h2>Коробка-резонатор</h2><label class="mini-switch" title="Включить резонансы коробки"><input id="resonatorEnabled" type="checkbox" checked /><span></span></label></div>
+            <div class="form-grid form-grid-3">
+              <label class="field"><span>Длина <small>мм</small></span><input id="bodyLength" type="number" min="100" max="2500" step="10" value="740" /></label>
+              <label class="field"><span>Ширина <small>мм</small></span><input id="bodyWidth" type="number" min="80" max="1200" step="10" value="420" /></label>
+              <label class="field"><span>Высота <small>мм</small></span><input id="bodyHeight" type="number" min="30" max="600" step="5" value="90" /></label>
+            </div>
+            <div class="form-grid form-grid-3 compact-top">
+              <label class="field"><span>Отверстие <small>мм</small></span><input id="holeDiameter" type="number" min="10" max="200" step="1" value="70" /></label>
+              <label class="field"><span>Отверстий</span><input id="holeCount" type="number" min="1" max="6" step="1" value="1" /></label>
+              <label class="field"><span>Стенка <small>мм</small></span><input id="wallThickness" type="number" min="4" max="40" step="1" value="15" /></label>
+            </div>
+            <label class="option-toggle">
+              <input id="noHole" type="checkbox" />
+              <span>Без резонаторного отверстия</span>
+            </label>
+            <label class="field compact-top"><span>Материал деки</span><select id="plateMaterial"></select></label>
+            <div class="form-grid form-grid-2 compact-top">
+              <label class="field"><span>Дека <small>мм</small></span><input id="plateThickness" type="number" min="1" max="12" step="0.5" value="3" /></label>
+              <label class="field"><span>Шаг рёбер <small>мм</small></span><input id="ribSpacing" type="number" min="40" max="400" step="5" value="120" /></label>
+            </div>
+            <p class="angle-readout"><span>Сечение рёбер</span><b id="ribSection">—</b><i id="ribSectionHint">b × h, мм · под нагрузку</i></p>
+            <div class="form-grid form-grid-2 compact-top">
+              <label class="field"><span>Бридж <small>мм</small></span><input id="bridgeLength" type="number" min="60" max="900" step="10" value="360" /></label>
+              <label class="field"><span>Колки <small>мм от бриджа</small></span><input id="tailPin" type="number" min="5" max="200" step="1" value="56" /></label>
+            </div>
+            <div class="form-grid form-grid-2 compact-top">
+              <label class="field"><span>Шаг струн <small>мм</small></span><input id="stringSpacing" type="number" min="4" max="40" step="0.5" value="12" /></label>
+              <label class="field"><span>Высота струн <small>мм</small></span><input id="stringHeight" type="number" min="2" max="60" step="0.5" value="12" /></label>
+            </div>
+            <div class="form-grid form-grid-2 compact-top">
+              <label class="field"><span>Перегиб <small>°</small></span><input id="breakAngle" type="number" readonly value="—" /></label>
+              <label class="field"><span>Высота колка <small>мм</small></span><input id="pegHeight" type="number" min="-20" max="30" step="0.5" value="0" /></label>
+            </div>
+            <p id="angleHint" class="microcopy">Перегиб в норме 6–20°</p>
+            <button id="solveRibsButton" class="button button-secondary button-full" type="button">Подобрать рёбра под деку</button>
+            <div class="inline-control">
+              <label class="field"><span>Замер моды деки <small>Гц</small></span><input id="measuredMode" type="number" min="40" max="600" step="0.5" value="0" /></label>
+              <button id="calibratePlateButton" class="button button-ghost" type="button">Калибровать</button>
+            </div>
+            <button id="measureMicButton" class="button button-ghost button-full" type="button">Замерить микрофоном</button>
+            <div class="body-summary">
+              <div><span>Внутренний объём</span><strong id="bodyVolume">—</strong></div>
+              <div><span>Гельмгольц</span><strong id="bodyHelmholtz">—</strong></div>
+              <div><span>Первые моды деки</span><strong id="bodyModes">—</strong></div>
+              <div><span>Струны в модах</span><strong id="bodyClashes">—</strong></div>
+              <div><span>Давление на деку</span><strong id="bodyLoad">—</strong></div>
+            </div>
+            <label class="range-field"><span>Доля резонансов <output id="bodyMixValue">35%</output></span><input id="bodyMix" type="range" min="0" max="1" step="0.01" value="0.35" /></label>
+            <label class="range-field"><span>Связь струн <output id="sympathyValue">30%</output></span><input id="sympathy" type="range" min="0" max="1" step="0.01" value="0.3" /></label>
+            <div id="bodyWarnings" class="warnings"></div>
+          </section>
+
+          <section class="control-section analysis-section">
+            <div class="section-title"><span>04</span><h2>Характер созвучия</h2></div>
+            <div id="pitchClasses" class="pitch-classes"></div>
+            <div id="intervalStats" class="interval-stats"></div>
+            <p id="tuningAdvice" class="microcopy"></p>
+            <div class="consonance">
+              <div class="consonance-head"><h3>Чистые интервалы</h3><span>3/2 · сотки · биения</span></div>
+              <ol id="intervalList" class="consonance-list"></ol>
+            </div>
+            <div class="consonance">
+              <div class="consonance-head"><h3>Тональности</h3><span>шероховатость · худшее отклонение</span></div>
+              <ol id="keyList" class="consonance-list"></ol>
+            </div>
+            <p id="tuneStatus" class="microcopy"></p>
+            <div id="liveBeat" class="live-beat" aria-live="polite"></div>
+          </section>
+        </aside>
+
+        <section class="scheme-panel" aria-label="Схема корпуса">
+          <div class="scheme-head">
+            <span class="eyebrow">ГЕОМЕТРИЯ</span>
+            <h2>Корпус и дека</h2>
+            <p>Тяните правый край плана (длина), нижний край (ширина), дно разреза (глубина) и край отверстия (диаметр).</p>
+          </div>
+          <div class="scheme-stage">
+            <canvas id="bodyCanvas" aria-label="Схема корпуса: план деки и разрез по длине"></canvas>
+          </div>
+          <div class="body-figures">
+            <span>Объём <b id="figVolume">—</b></span>
+            <span>Гельмгольц <b id="figHelm">—</b></span>
+            <span>Дека <b id="figPlate">—</b></span>
+            <span>Хвост <b id="figTail">—</b></span>
+            <span>Полоса струн <b id="figBand">—</b></span>
+          </div>
+        </section>
+      </div>
+
+      <section class="map-panel">
+        <div class="map-heading">
+          <div>
+            <span class="eyebrow">КАРТА ДОСТИЖИМОСТИ</span>
+            <h2>Мензура, высота и предел прочности</h2>
+          </div>
+          <p>Зелёное — голая струна, охра — только обвитая, красное — на пределе прочности, тёмное — нота физически недостижима при этой мензуре. Клик по карте задаёт мензуру.</p>
+        </div>
+        <div class="map-stage"><canvas id="feasibilityCanvas" aria-label="Карта достижимых нот в зависимости от мензуры"></canvas></div>
+        <div class="map-legend">
+          <span><i class="zone plain"></i>голая струна</span>
+          <span><i class="zone wound"></i>только обвитая</span>
+          <span><i class="zone tight"></i>на пределе прочности</span>
+          <span><i class="zone impossible"></i>физически невозможна</span>
+          <span><i class="zone line"></i>моды корпуса</span>
+        </div>
+      </section>
+
+      <section class="build-panel">
+        <div class="build-summary">
+          <span class="eyebrow">ПРОВЕРКА ЗАДУМКИ</span>
+          <h2>От звука — к рабочему чертежу</h2>
+          <p>Таблица сохранит настройку каждой струны и расчётную нагрузку. Проверяйте крепления и деку по суммарному натяжению, а не по одной струне.</p>
+        </div>
+        <div class="total-metric"><span>Суммарное натяжение</span><strong id="totalTension">—</strong><small id="totalMass">—</small></div>
+        <div class="total-metric"><span>Струн с высокой нагрузкой</span><strong id="highLoadCount">—</strong><small>выше 60% ориентира прочности</small></div>
+        <div class="build-actions">
+          <button id="openTableButton" class="button button-primary" type="button">Таблица и расчёт →</button>
+          <button id="exportJsonButton" class="button button-ghost" type="button">Сохранить проект</button>
+        </div>
+      </section>
+
+      <p class="model-note"><strong>Честно о модели.</strong> Частоты и натяжение рассчитываются для идеальной сплошной струны. Коробка моделируется по модам воздушной полости; жёсткость деки, древесина, щели и резонансные отверстия требуют отдельной калибровки по прототипу.</p>
+    </main>
+
+    <dialog id="tableDialog" class="table-dialog">
+      <div class="dialog-header">
+        <div><span class="eyebrow">СПЕЦИФИКАЦИЯ</span><h2 id="tableTitle">30 струн · расчёт для постройки</h2></div>
+        <button id="closeTableButton" class="icon-button" type="button" aria-label="Закрыть таблицу">×</button>
+      </div>
+      <div class="dialog-toolbar">
+        <div id="dialogSummary"></div>
+        <div class="dialog-actions">
+          <button id="exportCsvButton" class="button button-secondary" type="button">Экспорт CSV</button>
+          <button id="exportDialogJsonButton" class="button button-ghost" type="button">Проект JSON</button>
+          <label class="button button-ghost file-button">Открыть JSON<input id="importFile" type="file" accept="application/json,.json" /></label>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>№</th><th>Нота</th><th>Тип</th><th>Сердц.</th><th>Обм.</th><th>f, Гц</th><th>T</th><th>% разр.</th><th>B</th></tr></thead>
+          <tbody id="stringTableBody"></tbody>
+        </table>
+      </div>
+      <div class="dialog-footer">
+        <p>Натяжение: T = μ(2Lf)², где μ — масса единицы длины. Процент нагрузки — ориентир относительно типичного предела прочности материала, а не допуск безопасности. Для реальной конструкции нужен запас прочности и проверка конкретной проволоки у производителя.</p>
+        <button id="dialogExportCsvButton" class="button button-primary" type="button">Скачать спецификацию</button>
+      </div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
