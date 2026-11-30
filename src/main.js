@@ -619,6 +619,10 @@ function formatCents(value) {
 /** Недавно сыгранные струны — для живого индикатора биений. */
 const ringing = new Map();
 const RING_MS = 4000;
+// Не даём быстрому проносу собирать облако симпатических обертонов:
+// не чаще одного «отклика» на 80 мс.
+const SYMPATHY_MIN_GAP_MS = 80;
+let lastSympatheticAt = 0;
 function markRinging(index) {
   ringing.set(index, performance.now());
 }
@@ -844,6 +848,9 @@ function sympatheticTargets(index) {
 }
 
 function ringSympathetic(index, velocity) {
+  const now = performance.now();
+  if (now - lastSympatheticAt < SYMPATHY_MIN_GAP_MS) return;
+  lastSympatheticAt = now;
   const targets = sympatheticTargets(index);
   targets.forEach(({ other, weight }, order) => {
     const timer = setTimeout(() => {

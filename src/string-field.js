@@ -14,6 +14,11 @@ const HOVER_PLAY_ENABLED = false;
  */
 const RMB_PULL_ENABLED = false;
 
+// Быстрый пронос не должен сыпать десятки щипков подряд: ограничиваем частоту
+// и слегка смягчаем силу. Медленный проход по струнам звучит как раньше.
+const SWEEP_MIN_GAP_MS = 32;
+const SWEEP_MAX_VELOCITY = 0.85;
+
 export class StringField {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
@@ -28,6 +33,9 @@ export class StringField {
     this.hoverIndex = null;
     this.lastIndex = null;
     this.lastPointer = null;
+    this.lastSweepAt = 0;
+    this.pendingSweep = null;
+    this.sweepTimer = null;
     this.cursor = null;
     this.animations = new Map();
     this.layout = { left: 96, right: 72, top: 32, bottom: 18 };
@@ -204,6 +212,8 @@ export class StringField {
           this.callbacks.onHoverLeave?.(this.hoverIndex);
           this.hoverIndex = null;
         }
+        this.clearSweepQueue();
+        this.lastSweepAt = performance.now();
         this.triggerPluck(index, point, 0.55, event.timeStamp);
       }
       try {
@@ -225,6 +235,7 @@ export class StringField {
 
       const index = this.hitTest(point.x, point.y);
       if (index === null) {
+        this.clearSweepQueue();
         if (this.hoverIndex !== null) {
           this.callbacks.onHoverLeave?.(this.hoverIndex);
           this.hoverIndex = null;
@@ -242,9 +253,11 @@ export class StringField {
       const strength = clamp(0.18 + speed * 0.62, 0.12, 1);
 
       // С зажатой ЛКМ — ведём по струнам и щиплем каждую пройденную.
+      // Быстрый пронос ограничен по частоте, чтобы не было очереди щипков.
       if (this.pointerDown) {
         if (index !== this.lastIndex) {
-          this.triggerPluck(index, point, strength, event.timeStamp);
+          const sweepVelocity = Math.min(strength, SWEEP_MAX_VELOCITY);
+          this.queueSweepPluck(index, point, sweepVelocity, event.timeStamp);
         }
         this.lastIndex = index;
         this.lastPointer = { ...point, time: event.timeStamp };
@@ -268,6 +281,7 @@ export class StringField {
       const pull = this.pull;
       this.pull = null;
       this.pointerDown = false;
+      this.clearSweepQueue();
       try {
         if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
       } catch {
@@ -282,6 +296,7 @@ export class StringField {
     this.canvas.addEventListener('pointerup', release);
     this.canvas.addEventListener('pointercancel', release);
     this.canvas.addEventListener('pointerleave', () => {
+      this.clearSweepQueue();
       if (this.pull) return;
       if (this.hoverIndex !== null) {
         this.callbacks.onHoverLeave?.(this.hoverIndex);
@@ -293,6 +308,43 @@ export class StringField {
       }
     });
     this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
+  clearSweepQueue() {
+    if (this.sweepTimer) clearTimeout(this.sweepTimer);
+    this.sweepTimer = null;
+    this.pendingSweep = null;
+  }
+
+  /**
+   * Щипок при проносе с зажатой ЛКМ. Если двигать мышью слишком быстро,
+   * щипки не успевают отзвучать и превращаются в резкую очередь — поэтому
+   * здесь ограничение ~30 щипков в секунду. Последняя струна под курсором
+   * всё равно звучит: отложенный щипок срабатывает таймером.
+   */
+  queueSweepPluck(index, point, velocity, time) {
+    const now = performance.now();
+    const elapsed = now - (this.lastSweepAt || 0);
+    if (elapsed >= SWEEP_MIN_GAP_MS) {
+      if (this.sweepTimer) clearTimeout(this.sweepTimer);
+      this.sweepTimer = null;
+      this.pendingSweep = null;
+      this.triggerPluck(index, point, velocity, time);
+      this.lastSweepAt = now;
+      return;
+    }
+
+    this.pendingSweep = { index, point: { ...point }, velocity };
+    if (this.sweepTimer) return;
+
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = null;
+      const pending = this.pendingSweep;
+      if (!pending || !this.pointerDown) return;
+      this.pendingSweep = null;
+      this.triggerPluck(pending.index, pending.point, pending.velocity, performance.now());
+      this.lastSweepAt = performance.now();
+    }, SWEEP_MIN_GAP_MS - elapsed);
   }
 
   triggerPluck(index, point, velocity, time) {
