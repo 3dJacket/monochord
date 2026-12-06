@@ -539,6 +539,48 @@ export function getHelmholtz(box) {
   };
 }
 
+const HOLE_MIN_MM = 10;
+const HOLE_MAX_MM = 200;
+
+/**
+ * Обратная задача Гельмгольца: диаметр отверстия под целевую частоту.
+ * Количество отверстий фиксировано; частота монотонно растёт с диаметром,
+ * поэтому корень ищется бисекцией в паспортных пределах 10–200 мм.
+ */
+export function solveHoleDiameter({ box, targetHz }) {
+  const count = Math.round(box.holeCount ?? 1);
+  const frequencyAt = (diameterMm) => getHelmholtz({
+    ...box,
+    holeCount: count,
+    holeDiameterMm: diameterMm,
+  }).frequency;
+  const minFrequency = frequencyAt(HOLE_MIN_MM);
+  const maxFrequency = frequencyAt(HOLE_MAX_MM);
+  const target = Number(targetHz);
+  const result = {
+    count,
+    targetHz: target,
+    minDiameterMm: HOLE_MIN_MM,
+    maxDiameterMm: HOLE_MAX_MM,
+    minFrequency,
+    maxFrequency,
+  };
+  if (count <= 0) return { ...result, feasible: false, reason: 'no-hole' };
+  if (!(target > 0)) return { ...result, feasible: false, reason: 'invalid' };
+  if (target < minFrequency) return { ...result, feasible: false, reason: 'low' };
+  if (target > maxFrequency) return { ...result, feasible: false, reason: 'high' };
+
+  let lo = HOLE_MIN_MM;
+  let hi = HOLE_MAX_MM;
+  for (let i = 0; i < 64; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (frequencyAt(mid) < target) lo = mid;
+    else hi = mid;
+  }
+  const diameterMm = (lo + hi) / 2;
+  return { ...result, feasible: true, diameterMm, frequency: frequencyAt(diameterMm) };
+}
+
 /** Изгибная жёсткость пластины. */
 export function plateRigidity(material, thicknessMm) {
   const plate = PLATE_MATERIALS[material] ?? PLATE_MATERIALS.plywood;

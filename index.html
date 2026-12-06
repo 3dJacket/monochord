@@ -157,6 +157,11 @@
               <input id="noHole" type="checkbox" />
               <span>Без резонаторного отверстия</span>
             </label>
+            <div class="inline-control">
+              <label class="field"><span>Цель Гельмгольца <small>Гц</small></span><input id="holeTargetHz" type="number" min="20" max="400" step="0.5" placeholder="авто: 0,9 × дека" /></label>
+              <button id="solveHoleButton" class="button button-ghost" type="button" title="Подобрать диаметр отверстия под целевую частоту Гельмгольца">Подобрать</button>
+            </div>
+            <p class="microcopy">Введите желаемую частоту; текущая показана в подсказке поля.</p>
             <label class="field compact-top"><span>Материал деки</span><select id="plateMaterial"></select></label>
             <div class="form-grid form-grid-2 compact-top">
               <label class="field"><span>Дека <small>мм</small></span><input id="plateThickness" type="number" min="1" max="12" step="0.5" value="3" /></label>

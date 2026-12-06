@@ -17,6 +17,7 @@ import {
   midiToFrequency,
   midiToNote,
   planString,
+  solveHoleDiameter,
   solveRibSpacing,
   stringBandMm,
   pegHeightMm,
@@ -130,6 +131,33 @@ test('Гельмгольц коробки 740×420×90 с отверстием 7
   });
   assert.ok(Math.abs(helmholtz.volumeLiters - 27.97) < 0.05);
   assert.ok(helmholtz.frequency > 70 && helmholtz.frequency < 79, `f = ${helmholtz.frequency.toFixed(1)}`);
+});
+
+test('подбор отверстия решает обратную задачу Гельмгольца', () => {
+  const box = { lengthMm: 740, widthMm: 420, heightMm: 90, holeCount: 1, wallMm: 15 };
+  const target = getHelmholtz({ ...box, holeDiameterMm: 70 }).frequency;
+  const solved = solveHoleDiameter({ box, targetHz: target });
+  assert.equal(solved.feasible, true);
+  assert.ok(Math.abs(solved.diameterMm - 70) < 0.05, `d = ${solved.diameterMm.toFixed(2)}`);
+  assert.ok(Math.abs(solved.frequency - target) < 1e-6);
+});
+
+test('подбор отверстия учитывает количество и границы 10–200 мм', () => {
+  const box = { lengthMm: 740, widthMm: 420, heightMm: 90, holeCount: 2, wallMm: 15 };
+  const target = getHelmholtz({ ...box, holeDiameterMm: 50 }).frequency;
+  const solved = solveHoleDiameter({ box, targetHz: target });
+  assert.equal(solved.feasible, true);
+  assert.ok(Math.abs(solved.diameterMm - 50) < 0.05, `d = ${solved.diameterMm.toFixed(2)}`);
+
+  const low = solveHoleDiameter({ box, targetHz: 1 });
+  assert.equal(low.feasible, false);
+  assert.equal(low.reason, 'low');
+  const high = solveHoleDiameter({ box, targetHz: 1000 });
+  assert.equal(high.feasible, false);
+  assert.equal(high.reason, 'high');
+  const none = solveHoleDiameter({ box: { ...box, holeCount: 0 }, targetHz: 80 });
+  assert.equal(none.feasible, false);
+  assert.equal(none.reason, 'no-hole');
 });
 
 test('первая мода деки 3 мм фанера с рёбрами через 120 мм — 85…120 Гц', () => {

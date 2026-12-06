@@ -24,6 +24,7 @@ import {
   planString,
   ribPositions,
   ribsCrossHole,
+  solveHoleDiameter,
   solveRibSpacing,
   sizeRibs,
   stringBandMm,
@@ -361,6 +362,8 @@ function refreshControls() {
   $('noHole').checked = noHole;
   $('holeDiameter').disabled = noHole;
   $('holeCount').disabled = noHole;
+  $('holeTargetHz').disabled = noHole;
+  $('solveHoleButton').disabled = noHole;
   assign('wallThickness', state.resonator.wallMm);
   $('plateMaterial').value = state.resonator.plateMaterial;
   assign('plateThickness', state.resonator.plateThicknessMm);
@@ -465,6 +468,11 @@ function refreshBody() {
   }
 
   bodyReport = getBodyReport(body, plate);
+  if ($('holeTargetHz')) {
+    $('holeTargetHz').placeholder = bodyReport.helmholtz.hasHole
+      ? `сейчас ${bodyReport.helmholtz.frequency.toFixed(0)} Гц`
+      : 'Гц';
+  }
   const load = getTopLoad({
     totalTensionN: totalTension,
     bridgeLengthMm: body.bridgeLengthMm,
@@ -961,6 +969,37 @@ function solveSelected() {
     : plan.warnings[0] ?? 'Подобрать калибр не удалось.');
 }
 
+function solveHole() {
+  const body = state.resonator;
+  if ((body.holeCount ?? 0) <= 0) {
+    showToast('Сначала включите резонаторное отверстие.');
+    return;
+  }
+  const raw = $('holeTargetHz').value.trim().replace(',', '.');
+  const target = raw ? Number(raw) : 0;
+  if (!(target > 0)) {
+    showToast('Введите целевую частоту Гельмгольца.');
+    return;
+  }
+
+  const result = solveHoleDiameter({ box: body, targetHz: target });
+  if (!result.feasible) {
+    const range = `${result.minFrequency.toFixed(0)}–${result.maxFrequency.toFixed(0)} Гц`;
+    showToast(`Цель ${target.toFixed(0)} Гц вне диапазона отверстия ${result.minDiameterMm}–${result.maxDiameterMm} мм (${range}).`);
+    return;
+  }
+
+  body.holeDiameterMm = clamp(
+    Math.round(result.diameterMm),
+    result.minDiameterMm,
+    result.maxDiameterMm,
+  );
+  $('holeTargetHz').value = target.toFixed(1);
+  refreshAll();
+  const actual = bodyReport.helmholtz.frequency;
+  showToast(`Отверстие ${body.holeDiameterMm} мм × ${body.holeCount}: Гельмгольц ${actual.toFixed(1)} Гц (цель ${target.toFixed(1)}).`);
+}
+
 function solveRibs() {
   const body = state.resonator;
   const plate = { material: body.plateMaterial, thicknessMm: body.plateThicknessMm };
@@ -1342,6 +1381,12 @@ function bindEvents() {
   bindNumber('bodyHeight', 30, 600, (value) => { state.resonator.heightMm = value; queueResonator(); });
   bindNumber('holeDiameter', 10, 200, (value) => { state.resonator.holeDiameterMm = value; queueResonator(); });
   bindNumber('holeCount', 1, 6, (value) => { state.resonator.holeCount = Math.round(value); queueResonator(); });
+  $('solveHoleButton').addEventListener('click', solveHole);
+  $('holeTargetHz').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    solveHole();
+  });
   $('noHole').addEventListener('change', () => {
     state.resonator.holeCount = $('noHole').checked ? 0 : 1;
     refreshControls();
