@@ -214,7 +214,7 @@ export class StringField {
         }
         this.clearSweepQueue();
         this.lastSweepAt = performance.now();
-        this.triggerPluck(index, point, 0.55, event.timeStamp);
+        this.triggerPluck(index, point, 0.72, event.timeStamp);
       }
       try {
         this.canvas.setPointerCapture(event.pointerId);
@@ -256,7 +256,9 @@ export class StringField {
       // Быстрый пронос ограничен по частоте, чтобы не было очереди щипков.
       if (this.pointerDown) {
         if (index !== this.lastIndex) {
-          const sweepVelocity = Math.min(strength, SWEEP_MAX_VELOCITY);
+          // Диапазон силы проноса выровнен с кнопкой «Провести по всем» (0.55–0.85),
+          // чтобы мышь не звучала заметно тише автоматического прохода.
+          const sweepVelocity = clamp(0.52 + speed * 0.34, 0.50, SWEEP_MAX_VELOCITY);
           this.queueSweepPluck(index, point, sweepVelocity, event.timeStamp);
         }
         this.lastIndex = index;
