@@ -35,14 +35,14 @@ export function softClipCurve(length = 1024, knee = 0.72) {
  * Импульс корпуса: резонанс полости (Гельмгольц), первые моды деки,
  * короткое диффузное «деревянное тело» и деликатные ранние отражения комнаты.
  */
-function createResonatorImpulse(context, resonator) {
-  const duration = 0.85;
+export function createResonatorImpulse(context, resonator) {
   const sampleRate = context.sampleRate;
+  const size = bodyScale(resonator);
+  const tail = bodyTailSeconds(resonator);
+  const duration = clamp(0.9 + tail * 0.6, 1.0, 1.35);
   const length = Math.floor(sampleRate * duration);
   const impulse = context.createBuffer(2, length, sampleRate);
 
-  const size = bodyScale(resonator);
-  const tail = bodyTailSeconds(resonator);
   const helmholtz = getHelmholtz(resonator);
   const plate = getPlateModes(resonator, {
     material: resonator.plateMaterial ?? 'plywood',
@@ -72,11 +72,15 @@ function createResonatorImpulse(context, resonator) {
   const roomLen = Math.min(length, Math.floor(sampleRate * 0.24));
   const roomDelay = Math.floor(sampleRate * 0.014);
   const roomTau = sampleRate * (0.065 + 0.025 * size);
+  const lateStart = Math.floor(sampleRate * 0.07);
+  const lateTau = sampleRate * (0.22 + 0.16 * size);
   const knockLen = Math.min(length, Math.floor(sampleRate * 0.012));
 
-  // Коэффициенты простого однополюсного ФНЧ для деревянного тела (~1150 Гц) и комнаты (~2200 Гц).
+  // Коэффициенты простого однополюсного ФНЧ для деревянного тела (~1150 Гц),
+  // комнаты (~2200 Гц) и позднего диффузного хвоста (~950 Гц).
   const woodAlpha = Math.exp(-2 * Math.PI * 1150 / sampleRate);
   const roomAlpha = Math.exp(-2 * Math.PI * 2200 / sampleRate);
+  const lateAlpha = Math.exp(-2 * Math.PI * 950 / sampleRate);
 
   for (let channel = 0; channel < 2; channel += 1) {
     const samples = impulse.getChannelData(channel);
@@ -115,6 +119,18 @@ function createResonatorImpulse(context, resonator) {
       const fadeIn = Math.min(1, local / (sampleRate * 0.012));
       const envelope = Math.exp(-local / roomTau) * fadeIn;
       samples[sample] += roomLp * envelope * 0.026;
+    }
+
+    // Поздний диффузный хвост: плотное «дыхание» дерева и воздуха после щипка.
+    let lateLp1 = 0;
+    let lateLp2 = 0;
+    for (let sample = lateStart; sample < length; sample += 1) {
+      lateLp1 = lateLp1 * lateAlpha + rng() * (1 - lateAlpha);
+      lateLp2 = lateLp2 * lateAlpha + lateLp1 * (1 - lateAlpha);
+      const local = sample - lateStart;
+      const fadeIn = 1 - Math.exp(-local / (sampleRate * 0.05));
+      const envelope = Math.exp(-local / lateTau) * fadeIn;
+      samples[sample] += lateLp2 * envelope * 0.012;
     }
 
     // Деревянный «стук» деки в самом начале (с мягким спадом ВЧ).

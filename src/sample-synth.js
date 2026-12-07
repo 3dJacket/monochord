@@ -89,11 +89,15 @@ export class SampleSynth {
     const frequency = string.frequency;
     const profile = MATERIAL_PROFILES[string.material] ?? MATERIAL_PROFILES.steel;
     const wound = string.kind === 'wound';
+    const tension = clamp(string.tension ?? 70, 10, 160);
+    // Слабо натянутая струна гаснет быстрее и теряет верх; тугая — ярче и длиннее.
+    const tensionSustain = clamp(Math.sqrt(tension / 70), 0.85, 1.10);
+    const tensionDamp = clamp(Math.sqrt(tension / 70), 0.75, 1.15);
     // Басы звучат заметно дольше верхов; длительность буфера подстраивается под регистр.
     const registerScale = Number.isFinite(frequency) && frequency > 0
       ? clamp((130 / Math.max(40, frequency)) ** 0.25, 0.72, 1.35)
       : 1;
-    const baseSustain = clamp((string.sustain || profile.sustain) * registerScale, 1.0, MAX_SECONDS - 0.3);
+    const baseSustain = clamp((string.sustain || profile.sustain) * registerScale * tensionSustain, 1.0, MAX_SECONDS - 0.3);
     const seconds = Math.min(MAX_SECONDS, baseSustain + 0.35);
     const length = Math.floor(sampleRate * seconds);
     const buffer = this.context.createBuffer(1, length, sampleRate);
@@ -102,7 +106,7 @@ export class SampleSynth {
 
     const stiffness = Math.min(0.25, Math.max(0, string.inharmonicity || 0));
     const rolloff = profile.rolloff + (wound ? 0.12 : 0);
-    const highDamp = profile.highDamp * (wound ? 0.82 : 1);
+    const highDamp = profile.highDamp * (wound ? 0.82 : 1) * tensionDamp;
     const nyquist = sampleRate * 0.45;
     const partials = [];
     let norm = 0;
@@ -249,9 +253,15 @@ export class SampleSynth {
     const now = this.context.currentTime;
     const safeVelocity = clamp(velocity, 0.05, 1);
     const polyphony = Math.min(1, 2.2 / Math.sqrt(this.voices.size + 1));
-    const level = 0.36 * safeVelocity * polyphony;
+    const tension = clamp(string.tension ?? 70, 10, 160);
+    const tensionBright = clamp(Math.sqrt(tension / 70), 0.8, 1.12);
+    // Небольшой человеческий разброс: атака и тайминг не должны быть близнецами.
+    const startDelay = sympathetic ? 0 : Math.random() * 0.0012;
+    const startAt = now + startDelay;
+    const gainJitter = sympathetic ? 1 : 0.96 + Math.random() * 0.08;
+    const level = 0.36 * safeVelocity * polyphony * gainJitter;
 
-    const panJitter = sympathetic ? 0 : (Math.random() - 0.5) * 0.04;
+    const panJitter = sympathetic ? 0 : (Math.random() - 0.5) * 0.05;
     const panner = this.makeChain(index, panJitter);
 
     // Тембровый фильтр: тихий щипок теплее, сильный — ярче; со временем верх мягко гаснет.
@@ -262,42 +272,45 @@ export class SampleSynth {
     const edgeBoost = 0.85 + 0.35 * Math.abs(position - 0.5) * 2;
 
     if (sympathetic) {
-      filter.frequency.setValueAtTime(clamp(2800 * profile.brightness, 900, maxFreq), now);
+      filter.frequency.setValueAtTime(clamp(2800 * profile.brightness, 900, maxFreq), startAt);
     } else {
-      const microVar = 0.95 + Math.random() * 0.1;
+      const microVar = 0.94 + Math.random() * 0.12;
       const startCutoff = clamp(
-        (1300 + 8800 * (safeVelocity ** 1.35)) * profile.brightness * edgeBoost * microVar,
+        (1300 + 8800 * (safeVelocity ** 1.35)) * profile.brightness * edgeBoost * tensionBright * microVar,
         800,
         maxFreq,
       );
       const sustainCutoff = clamp(startCutoff * (0.45 + 0.25 * safeVelocity), 650, maxFreq);
-      filter.frequency.setValueAtTime(startCutoff, now);
-      filter.frequency.exponentialRampToValueAtTime(sustainCutoff, now + 0.9 + 0.5 * safeVelocity);
+      filter.frequency.setValueAtTime(startCutoff, startAt);
+      filter.frequency.exponentialRampToValueAtTime(sustainCutoff, startAt + 0.9 + 0.5 * safeVelocity);
     }
 
     const gain = this.context.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.setValueAtTime(0.0001, startAt);
     // Симпатическая струна всплывает плавно, без щелчка медиатора.
     const attackTime = sympathetic ? 0.075 : 0.003;
-    gain.gain.linearRampToValueAtTime(level, now + attackTime);
+    gain.gain.linearRampToValueAtTime(level, startAt + attackTime);
 
     const source = this.context.createBufferSource();
     source.buffer = buffer;
 
     // Лёгкий питч-дрифт на сильной атаке (особенно слышен на слабо натянутых струнах).
     if (!sympathetic) {
-      const tension = clamp(string.tension || 70, 10, 160);
       const tensionFactor = Math.sqrt(70 / tension);
       const driftCents = clamp(safeVelocity * safeVelocity * 3.2 * tensionFactor, 0, 14);
       if (driftCents > 0.3) {
-        source.playbackRate.setValueAtTime(2 ** (driftCents / 1200), now);
-        source.playbackRate.exponentialRampToValueAtTime(1, now + 0.032 + 0.028 * safeVelocity);
+        source.playbackRate.setValueAtTime(2 ** (driftCents / 1200), startAt);
+        source.playbackRate.exponentialRampToValueAtTime(1, startAt + 0.032 + 0.028 * safeVelocity);
       }
     }
 
     source.connect(filter).connect(gain).connect(panner);
-    const startOffset = sympathetic ? Math.min(SYMPATHETIC_OFFSET_S, buffer.duration * 0.05) : 0;
-    source.start(now, startOffset);
+    // Симпатическая струна стартует после шумовой атаки; обычный щипок получает
+    // микро-сдвиг по буферу, чтобы повторные удары не были фонографически одинаковыми.
+    const startOffset = sympathetic
+      ? Math.min(SYMPATHETIC_OFFSET_S, buffer.duration * 0.05)
+      : Math.random() * 0.0014;
+    source.start(startAt, startOffset);
 
     const voice = { index, source, filter, gain, panner, releasing: false };
     this.voices.add(voice);
