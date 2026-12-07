@@ -294,7 +294,10 @@ function audioSpecs() {
     frequency: calculations[index].frequency,
     inharmonicity: calculations[index].inharmonicity,
     diameterMm: calculations[index].diameterMm,
-    sustain: ({ steel: 4.4, bronze: 3.8, brass: 3.6, nylon: 2.5, gut: 2.2 })[state.material] ?? 4.4,
+    tension: calculations[index].tension,
+    material: state.material,
+    kind: string.kind,
+    sustain: ({ steel: 5.4, bronze: 4.8, brass: 4.5, nylon: 3.1, gut: 2.8 })[state.material] ?? 5.4,
   }));
 }
 
@@ -865,7 +868,7 @@ function ringSympathetic(index, velocity) {
       const last = ringing.get(other);
       if (last && performance.now() - last < 900) return;
       const level = clamp(velocity * weight * state.sympathy * 0.55, 0.02, 0.3);
-      audio.pluck(other, level, 0.34);
+      audio.pluck(other, level, 0.34, { sympathetic: true });
       field.animatePluck(other, level * 0.5);
     }, 10 + order * 7);
     glissandoTimers.push(timer);

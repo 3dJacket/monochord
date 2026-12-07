@@ -1,13 +1,25 @@
 import { clamp } from './physics.js';
 
 const MAX_PARTIALS = 28;
-const POSITION_BUCKETS = [0.12, 0.25, 0.4, 0.55, 0.7, 0.85];
-const CACHE_LIMIT = 44;
-const MAX_SECONDS = 3.2;
+const DUAL_POLARIZATION_PARTIALS = 8;
+export const POSITION_BUCKETS = [0.12, 0.25, 0.4, 0.55, 0.7, 0.85];
+const DEFAULT_BUCKET = 0.25;
+const CACHE_LIMIT = 96;
+const MAX_SECONDS = 7.0;
+const SYMPATHETIC_OFFSET_S = 0.025;
 const BOW_IDLE_MS = 1500;
 const BOW_FADE_TAU = 0.26;
 
-function bucketFor(position) {
+/** Акустический профиль материала струны: спад обертонов, демпфирование ВЧ и сустейн. */
+export const MATERIAL_PROFILES = {
+  steel: { rolloff: 1.08, highDamp: 2900, brightness: 1.0, attackMix: 0.065, sustain: 5.4 },
+  bronze: { rolloff: 1.16, highDamp: 2350, brightness: 0.9, attackMix: 0.06, sustain: 4.8 },
+  brass: { rolloff: 1.12, highDamp: 2550, brightness: 0.95, attackMix: 0.065, sustain: 4.5 },
+  nylon: { rolloff: 1.48, highDamp: 1350, brightness: 0.65, attackMix: 0.04, sustain: 3.1 },
+  gut: { rolloff: 1.55, highDamp: 1200, brightness: 0.6, attackMix: 0.04, sustain: 2.8 },
+};
+
+export function bucketFor(position) {
   let best = POSITION_BUCKETS[0];
   for (const bucket of POSITION_BUCKETS) {
     if (Math.abs(bucket - position) < Math.abs(best - position)) best = bucket;
@@ -18,10 +30,9 @@ function bucketFor(position) {
 /**
  * Совместимый движок на пререндеренных буферах.
  *
- * Звук каждой струны считается один раз в обычном JS: 28 партиалов с учётом
- * ингармоничности, у каждого своя огибающая (верхние затухают быстрее).
- * При игре остаётся только запустить буфер, поэтому нет ни хруста,
- * ни приближения «таблицей с фильтром».
+ * Звук каждой струны считается один раз в обычном JS: до 28 партиалов с учётом
+ * ингармоничности, материала, обмотки и двойной поляризации (двухступенчатый спад).
+ * При игре динамика и питч-дрифт формируются на уровне голоса, без пересчёта буфера.
  */
 export class SampleSynth {
   constructor(context, destination) {
@@ -50,9 +61,9 @@ export class SampleSynth {
     let index = 0;
     const step = () => {
       if (index >= this.strings.length) return;
-      this.buffer(index, 0.3);
+      this.buffer(index, DEFAULT_BUCKET);
       index += 1;
-      this.prefetchTimer = setTimeout(step, 12);
+      this.prefetchTimer = setTimeout(step, 16);
     };
     this.prefetchTimer = setTimeout(step, 60);
   }
@@ -75,15 +86,23 @@ export class SampleSynth {
 
   render(string, position) {
     const sampleRate = this.context.sampleRate;
-    const sustain = clamp(string.sustain || 3.8, 0.8, 4.5);
-    const seconds = Math.min(MAX_SECONDS, sustain + 0.3);
+    const frequency = string.frequency;
+    const profile = MATERIAL_PROFILES[string.material] ?? MATERIAL_PROFILES.steel;
+    const wound = string.kind === 'wound';
+    // Басы звучат заметно дольше верхов; длительность буфера подстраивается под регистр.
+    const registerScale = Number.isFinite(frequency) && frequency > 0
+      ? clamp((130 / Math.max(40, frequency)) ** 0.25, 0.72, 1.35)
+      : 1;
+    const baseSustain = clamp((string.sustain || profile.sustain) * registerScale, 1.0, MAX_SECONDS - 0.3);
+    const seconds = Math.min(MAX_SECONDS, baseSustain + 0.35);
     const length = Math.floor(sampleRate * seconds);
     const buffer = this.context.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
-    const frequency = string.frequency;
     if (!Number.isFinite(frequency) || frequency <= 0) return buffer;
 
     const stiffness = Math.min(0.25, Math.max(0, string.inharmonicity || 0));
+    const rolloff = profile.rolloff + (wound ? 0.12 : 0);
+    const highDamp = profile.highDamp * (wound ? 0.82 : 1);
     const nyquist = sampleRate * 0.45;
     const partials = [];
     let norm = 0;
@@ -91,33 +110,78 @@ export class SampleSynth {
     for (let harmonic = 1; harmonic <= MAX_PARTIALS; harmonic += 1) {
       const partialFrequency = harmonic * frequency * Math.sqrt(1 + stiffness * harmonic ** 2);
       if (partialFrequency >= nyquist) break;
-      const amplitude = Math.sin(Math.PI * harmonic * position) / harmonic ** 1.15;
-      const decaySeconds = sustain / (0.55 + 0.1 * harmonic + partialFrequency / 2600);
-      const phase = 2 * Math.PI * partialFrequency / sampleRate;
-      partials.push({
-        sin: 0,
-        cos: 1,
-        stepSin: Math.sin(phase),
-        stepCos: Math.cos(phase),
-        amplitude,
-        decay: Math.exp(-6.907755 / (Math.max(0.08, decaySeconds) * sampleRate)),
-      });
-      norm += amplitude * amplitude;
+      const baseAmplitude = Math.sin(Math.PI * harmonic * position) / harmonic ** rolloff;
+      if (Math.abs(baseAmplitude) < 1e-4) continue;
+
+      const decaySeconds = baseSustain / (0.58 + 0.085 * harmonic + partialFrequency / highDamp);
+      const phaseOffset = harmonic > 2 ? (harmonic * 0.73) % (Math.PI * 2) : 0;
+
+      if (harmonic <= DUAL_POLARIZATION_PARTIALS) {
+        // Две поляризации: вертикальная отдаёт энергию быстрее (prompt sound),
+        // горизонтальная чуть расстроена и тянется дольше (aftersound).
+        const promptAmp = baseAmplitude * 0.72;
+        const afterAmp = baseAmplitude * 0.28;
+        const detuneCents = 0.28 + ((harmonic * 17) % 10) * 0.036;
+        const afterFreq = partialFrequency * (2 ** (detuneCents / 1200));
+        const pStep = 2 * Math.PI * partialFrequency / sampleRate;
+        const aStep = 2 * Math.PI * afterFreq / sampleRate;
+
+        partials.push({
+          sin: Math.sin(phaseOffset),
+          cos: Math.cos(phaseOffset),
+          stepSin: Math.sin(pStep),
+          stepCos: Math.cos(pStep),
+          amplitude: promptAmp,
+          decay: Math.exp(-6.907755 / (Math.max(0.08, decaySeconds * 0.82) * sampleRate)),
+        });
+        partials.push({
+          sin: Math.sin(phaseOffset + 0.9),
+          cos: Math.cos(phaseOffset + 0.9),
+          stepSin: Math.sin(aStep),
+          stepCos: Math.cos(aStep),
+          amplitude: afterAmp,
+          decay: Math.exp(-6.907755 / (Math.max(0.12, decaySeconds * 1.42) * sampleRate)),
+        });
+      } else {
+        const step = 2 * Math.PI * partialFrequency / sampleRate;
+        partials.push({
+          sin: Math.sin(phaseOffset),
+          cos: Math.cos(phaseOffset),
+          stepSin: Math.sin(step),
+          stepCos: Math.cos(step),
+          amplitude: baseAmplitude,
+          decay: Math.exp(-6.907755 / (Math.max(0.06, decaySeconds) * sampleRate)),
+        });
+      }
+      norm += baseAmplitude * baseAmplitude;
     }
 
     const scale = 1 / Math.max(1, Math.sqrt(norm));
     partials.forEach((partial) => { partial.amplitude *= scale; });
 
-    for (let sample = 0; sample < length; sample += 1) {
-      let value = 0;
-      for (const partial of partials) {
-        value += partial.sin * partial.amplitude;
-        const nextSin = partial.sin * partial.stepCos + partial.cos * partial.stepSin;
-        partial.cos = partial.cos * partial.stepCos - partial.sin * partial.stepSin;
-        partial.sin = nextSin;
-        partial.amplitude *= partial.decay;
+    // Считаем блоками по 64 сэмпла и отбрасываем затухшие гармоники: ускоряет рендер длинных хвостов.
+    let activeCount = partials.length;
+    const blockSize = 64;
+    for (let blockStart = 0; blockStart < length && activeCount > 0; blockStart += blockSize) {
+      for (let i = activeCount - 1; i >= 0; i -= 1) {
+        if (Math.abs(partials[i].amplitude) < 1.5e-5) {
+          activeCount -= 1;
+          partials[i] = partials[activeCount];
+        }
       }
-      data[sample] = value;
+      const blockEnd = Math.min(length, blockStart + blockSize);
+      for (let sample = blockStart; sample < blockEnd; sample += 1) {
+        let value = 0;
+        for (let i = 0; i < activeCount; i += 1) {
+          const partial = partials[i];
+          value += partial.sin * partial.amplitude;
+          const nextSin = partial.sin * partial.stepCos + partial.cos * partial.stepSin;
+          partial.cos = partial.cos * partial.stepCos - partial.sin * partial.stepSin;
+          partial.sin = nextSin;
+          partial.amplitude *= partial.decay;
+        }
+        data[sample] = value;
+      }
     }
 
     let peak = 0;
@@ -127,22 +191,24 @@ export class SampleSynth {
     }
     if (peak > 0) {
       const gain = 0.9 / peak;
-      const fade = Math.floor(sampleRate * 0.06);
+      const fadeIn = Math.min(length, Math.floor(sampleRate * 0.0018));
+      const fadeOut = Math.min(length, Math.floor(sampleRate * 0.08));
       for (let sample = 0; sample < length; sample += 1) {
-        const tail = sample > length - fade ? (length - sample) / fade : 1;
-        data[sample] *= gain * tail;
+        const head = sample < fadeIn ? sample / fadeIn : 1;
+        const tail = sample > length - fadeOut ? (length - sample) / fadeOut : 1;
+        data[sample] *= gain * head * tail;
       }
     }
 
-    // Атака запечена в буфер: короткий смягчённый шум на 5–20 мс.
-    // Отдельного «тика» при игре больше нет — щипок звучит одним событием.
+    // Атака запечена в начало буфера (первые 20 мс): короткий смягчённый шум щипка.
+    // Симпатические струны стартуют с offset 25 мс и пропускают эту атаку.
     const attackLength = Math.min(length, Math.floor(sampleRate * 0.02));
     let lowpass = 0;
     const smoothing = 0.5 + position * 0.35;
     for (let sample = 0; sample < attackLength; sample += 1) {
       lowpass = lowpass * smoothing + (Math.random() * 2 - 1) * (1 - smoothing);
-      const envelope = Math.exp(-sample / (sampleRate * 0.006));
-      data[sample] += lowpass * envelope * 0.07;
+      const envelope = Math.exp(-sample / (sampleRate * 0.0055));
+      data[sample] += lowpass * envelope * profile.attackMix;
     }
 
     return buffer;
@@ -158,38 +224,82 @@ export class SampleSynth {
     return buffer;
   }
 
-  makeChain(index) {
+  makeChain(index, panJitter = 0) {
     const panner = this.context.createStereoPanner();
-    panner.pan.value = this.strings.length > 1
-      ? (index / (this.strings.length - 1) - 0.5) * 0.36
+    const basePan = this.strings.length > 1
+      ? (index / (this.strings.length - 1) - 0.5) * 0.52
       : 0;
+    panner.pan.value = clamp(basePan + panJitter, -0.75, 0.75);
     panner.connect(this.destination);
     return panner;
   }
 
-  pluck(index, velocity = 0.7, position = 0.32) {
+  pluck(index, velocity = 0.7, position = 0.32, options = {}) {
     const buffer = this.buffer(index, bucketFor(position));
     if (!buffer) return;
+
+    const sympathetic = Boolean(options?.sympathetic);
+    const string = this.strings[index] ?? {};
+    const profile = MATERIAL_PROFILES[string.material] ?? MATERIAL_PROFILES.steel;
 
     this.voices.forEach((voice) => {
       if (voice.index === index) this.release(voice);
     });
 
     const now = this.context.currentTime;
+    const safeVelocity = clamp(velocity, 0.05, 1);
     const polyphony = Math.min(1, 2.2 / Math.sqrt(this.voices.size + 1));
-    const level = 0.3 * clamp(velocity, 0.05, 1) * polyphony;
+    const level = 0.36 * safeVelocity * polyphony;
 
-    const panner = this.makeChain(index);
+    const panJitter = sympathetic ? 0 : (Math.random() - 0.5) * 0.04;
+    const panner = this.makeChain(index, panJitter);
+
+    // Тембровый фильтр: тихий щипок теплее, сильный — ярче; со временем верх мягко гаснет.
+    const filter = this.context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 0.65;
+    const maxFreq = this.context.sampleRate * 0.44;
+    const edgeBoost = 0.85 + 0.35 * Math.abs(position - 0.5) * 2;
+
+    if (sympathetic) {
+      filter.frequency.setValueAtTime(clamp(2800 * profile.brightness, 900, maxFreq), now);
+    } else {
+      const microVar = 0.95 + Math.random() * 0.1;
+      const startCutoff = clamp(
+        (1300 + 8800 * (safeVelocity ** 1.35)) * profile.brightness * edgeBoost * microVar,
+        800,
+        maxFreq,
+      );
+      const sustainCutoff = clamp(startCutoff * (0.45 + 0.25 * safeVelocity), 650, maxFreq);
+      filter.frequency.setValueAtTime(startCutoff, now);
+      filter.frequency.exponentialRampToValueAtTime(sustainCutoff, now + 0.9 + 0.5 * safeVelocity);
+    }
+
     const gain = this.context.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(level, now + 0.003);
+    // Симпатическая струна всплывает плавно, без щелчка медиатора.
+    const attackTime = sympathetic ? 0.075 : 0.003;
+    gain.gain.linearRampToValueAtTime(level, now + attackTime);
 
     const source = this.context.createBufferSource();
     source.buffer = buffer;
-    source.connect(gain).connect(panner);
-    source.start(now);
 
-    const voice = { index, source, gain, panner, releasing: false };
+    // Лёгкий питч-дрифт на сильной атаке (особенно слышен на слабо натянутых струнах).
+    if (!sympathetic) {
+      const tension = clamp(string.tension || 70, 10, 160);
+      const tensionFactor = Math.sqrt(70 / tension);
+      const driftCents = clamp(safeVelocity * safeVelocity * 3.2 * tensionFactor, 0, 14);
+      if (driftCents > 0.3) {
+        source.playbackRate.setValueAtTime(2 ** (driftCents / 1200), now);
+        source.playbackRate.exponentialRampToValueAtTime(1, now + 0.032 + 0.028 * safeVelocity);
+      }
+    }
+
+    source.connect(filter).connect(gain).connect(panner);
+    const startOffset = sympathetic ? Math.min(SYMPATHETIC_OFFSET_S, buffer.duration * 0.05) : 0;
+    source.start(now, startOffset);
+
+    const voice = { index, source, filter, gain, panner, releasing: false };
     this.voices.add(voice);
     source.onended = () => this.cleanup(voice);
 
@@ -298,6 +408,9 @@ export class SampleSynth {
   cleanup(voice) {
     this.voices.delete(voice);
     try { voice.source.disconnect(); } catch { /* noop */ }
+    if (voice.filter) {
+      try { voice.filter.disconnect(); } catch { /* noop */ }
+    }
     voice.gain.disconnect();
     voice.panner.disconnect();
   }

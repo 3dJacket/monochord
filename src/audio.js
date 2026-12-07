@@ -1,14 +1,45 @@
 import { bodyScale, bodyTailSeconds, clamp, getAirModes, getHelmholtz, getPlateModes } from './physics.js';
 import { SampleSynth } from './sample-synth.js';
 
+/** Детерминированный генератор шума для воспроизводимого импульса корпуса. */
+function makeRng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return (state / 0xffffffff) * 2 - 1;
+  };
+}
+
 /**
- * Импульс корпуса: резонанс полости (Гельмгольц), первые моды деки
- * и слабые моды воздуха. Из этого складывается «дерево» инструмента.
+ * Прозрачный защитный софт-клиппер: строго линеен на рабочих уровнях (|x| <= knee),
+ * чтобы чистые интервалы не получали интермодуляционных искажений,
+ * и мягко ограничивает только настоящие пики при взмахе по всем струнам.
+ */
+export function softClipCurve(length = 1024, knee = 0.72) {
+  const curve = new Float32Array(length);
+  const headroom = 1 - knee;
+  for (let index = 0; index < length; index += 1) {
+    const x = (index / (length - 1)) * 2 - 1;
+    const abs = Math.abs(x);
+    if (abs <= knee) {
+      curve[index] = x;
+    } else {
+      const excess = (abs - knee) / headroom;
+      curve[index] = Math.sign(x) * (knee + headroom * Math.tanh(excess));
+    }
+  }
+  return curve;
+}
+
+/**
+ * Импульс корпуса: резонанс полости (Гельмгольц), первые моды деки,
+ * короткое диффузное «деревянное тело» и деликатные ранние отражения комнаты.
  */
 function createResonatorImpulse(context, resonator) {
   const duration = 0.85;
-  const length = Math.floor(context.sampleRate * duration);
-  const impulse = context.createBuffer(2, length, context.sampleRate);
+  const sampleRate = context.sampleRate;
+  const length = Math.floor(sampleRate * duration);
+  const impulse = context.createBuffer(2, length, sampleRate);
 
   const size = bodyScale(resonator);
   const tail = bodyTailSeconds(resonator);
@@ -17,44 +48,80 @@ function createResonatorImpulse(context, resonator) {
     material: resonator.plateMaterial ?? 'plywood',
     thicknessMm: resonator.plateThicknessMm ?? 3,
   }, 5).modes;
-  const airModes = getAirModes(resonator, 2200).slice(0, 10);
+  const airModes = getAirModes(resonator, 2200).slice(0, 8);
 
   const resonances = [
-    { frequency: helmholtz.frequency, weight: 1, decay: tail, spread: 1 },
+    { frequency: helmholtz.frequency, weight: 1, decay: tail * 0.88, spread: 0.6 },
     ...plate.map((mode, index) => ({
       frequency: mode.frequency,
-      weight: 0.9 / (1 + index * 0.5),
-      decay: (0.5 / (1 + index * 0.45)) * (0.8 + 0.2 * size),
-      spread: 1.3,
+      weight: 0.86 / (1 + index * 0.55),
+      decay: (0.38 / (1 + index * 0.55)) * (0.8 + 0.2 * size),
+      spread: 1.25,
     })),
     ...airModes.map((mode, index) => ({
       frequency: mode.frequency,
-      weight: 0.14 / (1 + index * 0.55),
-      decay: 0.12 + 0.06 * size,
+      weight: 0.1 / (1 + index * 0.65),
+      decay: 0.08 + 0.04 * size,
       spread: 1.6,
     })),
   ].filter((resonance) => resonance.frequency > 25 && resonance.frequency < 5200);
 
   const peak = { left: 0, right: 0 };
+  const woodLen = Math.min(length, Math.floor(sampleRate * 0.11));
+  const woodTau = sampleRate * (0.024 * size);
+  const roomLen = Math.min(length, Math.floor(sampleRate * 0.24));
+  const roomDelay = Math.floor(sampleRate * 0.014);
+  const roomTau = sampleRate * (0.065 + 0.025 * size);
+  const knockLen = Math.min(length, Math.floor(sampleRate * 0.012));
+
+  // Коэффициенты простого однополюсного ФНЧ для деревянного тела (~1150 Гц) и комнаты (~2200 Гц).
+  const woodAlpha = Math.exp(-2 * Math.PI * 1150 / sampleRate);
+  const roomAlpha = Math.exp(-2 * Math.PI * 2200 / sampleRate);
 
   for (let channel = 0; channel < 2; channel += 1) {
     const samples = impulse.getChannelData(channel);
+    const rng = makeRng(0x51a7c3 ^ (channel * 0x9e3779b9));
+
     resonances.forEach((resonance, index) => {
-      const decayStep = 1 / (resonance.decay * context.sampleRate);
-      const phaseStep = 2 * Math.PI * resonance.frequency / context.sampleRate;
-      const phase = channel * 0.37 + index * 0.21;
-      const weight = resonance.weight * (0.85 + 0.15 * Math.sin((index + 1) * (channel + 1.7)));
+      const decayStep = 1 / (resonance.decay * sampleRate);
+      // spread разводит моды между левым и правым каналами для живого стерео-объёма.
+      const channelDetune = 1 + (channel ? 1 : -1) * 0.0012 * resonance.spread;
+      const phaseStep = 2 * Math.PI * resonance.frequency * channelDetune / sampleRate;
+      const phase = channel * (0.35 + 0.25 * resonance.spread) + index * 0.21;
+      const weight = resonance.weight * (0.86 + 0.14 * Math.sin((index + 1) * (channel + 1.7) * resonance.spread));
 
       for (let sample = 0; sample < length; sample += 1) {
         const envelope = Math.exp(-sample * decayStep);
         if (envelope < 1e-4) break;
-        samples[sample] += Math.sin(sample * phaseStep + phase) * envelope * weight * 0.03;
+        samples[sample] += Math.sin(sample * phaseStep + phase) * envelope * weight * 0.028;
       }
     });
 
-    // Деревянный «стук» в самом начале.
-    for (let sample = 0; sample < Math.floor(context.sampleRate * 0.012); sample += 1) {
-      samples[sample] += (Math.random() * 2 - 1) * Math.exp(-sample / (context.sampleRate * 0.0022)) * 0.08;
+    // Короткое деревянное тело (плотный диффузный слой вместо «голых синусов»).
+    let woodLp1 = 0;
+    let woodLp2 = 0;
+    for (let sample = 0; sample < woodLen; sample += 1) {
+      woodLp1 = woodLp1 * woodAlpha + rng() * (1 - woodAlpha);
+      woodLp2 = woodLp2 * woodAlpha + woodLp1 * (1 - woodAlpha);
+      const envelope = Math.exp(-sample / woodTau);
+      samples[sample] += woodLp2 * envelope * 0.095;
+    }
+
+    // Деликатные ранние отражения комнаты: убирают «прилипание» звука в наушниках.
+    let roomLp = 0;
+    for (let sample = roomDelay; sample < roomLen; sample += 1) {
+      roomLp = roomLp * roomAlpha + rng() * (1 - roomAlpha);
+      const local = sample - roomDelay;
+      const fadeIn = Math.min(1, local / (sampleRate * 0.012));
+      const envelope = Math.exp(-local / roomTau) * fadeIn;
+      samples[sample] += roomLp * envelope * 0.026;
+    }
+
+    // Деревянный «стук» деки в самом начале (с мягким спадом ВЧ).
+    let knockLp = 0;
+    for (let sample = 0; sample < knockLen; sample += 1) {
+      knockLp = knockLp * 0.6 + rng() * 0.4;
+      samples[sample] += knockLp * Math.exp(-sample / (sampleRate * 0.0024)) * 0.075;
     }
 
     let channelPeak = 0;
@@ -124,28 +191,23 @@ export class MonochordAudio {
       this.master = this.context.createGain();
       this.master.gain.value = this.volume;
 
-      // Мастер-цепочка: запас по громкости, срез низа, мягкий лимитер и клип.
+      // Мастер-цепочка: прозрачный уровень, срез инфраниза, бережный лимитер и защитный клиппер.
       const makeup = this.context.createGain();
-      makeup.gain.value = 2.6;
+      makeup.gain.value = 1.75;
       const highpass = this.context.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 32;
+      highpass.frequency.value = 28;
       highpass.Q.value = 0.7;
 
       const compressor = this.context.createDynamicsCompressor();
-      compressor.threshold.value = -4;
-      compressor.knee.value = 10;
-      compressor.ratio.value = 4;
-      compressor.attack.value = 0.008;
-      compressor.release.value = 0.3;
+      compressor.threshold.value = -8;
+      compressor.knee.value = 14;
+      compressor.ratio.value = 3;
+      compressor.attack.value = 0.012;
+      compressor.release.value = 0.25;
 
       const shaper = this.context.createWaveShaper();
-      const curve = new Float32Array(1024);
-      for (let index = 0; index < curve.length; index += 1) {
-        const x = index / (curve.length - 1) * 2 - 1;
-        curve[index] = Math.tanh(x * 1.4) / Math.tanh(1.4);
-      }
-      shaper.curve = curve;
+      shaper.curve = softClipCurve(1024, 0.72);
       shaper.oversample = '2x';
 
       this.node.connect(this.dryGain).connect(this.master);
@@ -169,7 +231,14 @@ export class MonochordAudio {
   setStrings(strings) {
     this.strings = strings;
     const signature = strings
-      .map((string) => `${string.frequency.toFixed(3)}|${string.inharmonicity.toExponential(3)}|${string.diameterMm.toFixed(2)}`)
+      .map((string) => [
+        string.frequency.toFixed(3),
+        string.inharmonicity.toExponential(3),
+        string.diameterMm.toFixed(2),
+        string.material ?? 'steel',
+        string.kind ?? 'plain',
+        Math.round((string.tension ?? 70) / 5),
+      ].join('|'))
       .join(';');
     if (signature === this.stringsSignature) return;
     if (!this.sampler) return;
@@ -177,7 +246,7 @@ export class MonochordAudio {
     this.stringsSignature = signature;
   }
 
-  pluck(index, velocity = 0.7, position = 0.32) {
+  pluck(index, velocity = 0.7, position = 0.32, options = {}) {
     if (!this.ready) return false;
     if (this.context?.state === 'suspended') this.context.resume().catch(() => {});
     const safeVelocity = clamp(velocity, 0.05, 1);
@@ -185,7 +254,7 @@ export class MonochordAudio {
     this.stats.pluck += 1;
     this.stats.lastVelocity = safeVelocity;
     this.stats.lastIndex = index;
-    this.sampler?.pluck(index, safeVelocity, safePosition);
+    this.sampler?.pluck(index, safeVelocity, safePosition, options);
     return true;
   }
 
@@ -218,10 +287,11 @@ export class MonochordAudio {
     this.convolver.buffer = createResonatorImpulse(this.context, resonator);
     const size = bodyScale(resonator);
     const mix = resonator.enabled ? clamp(resonator.mix, 0, 1) : 0;
-    // Крупная коробка даёт больше корпусного звука и длиннее хвост, мелкая — суше.
+    // Крупная коробка и больший угол перегиба усиливают передачу энергии в корпус.
     const sizeGain = clamp(size ** 0.8, 0.8, 1.2);
-    this.wetGain.gain.setTargetAtTime(mix * 0.7 * sizeGain, this.context.currentTime, 0.04);
-    this.dryGain.gain.setTargetAtTime(0.86 - mix * 0.18, this.context.currentTime, 0.04);
+    const angleGain = clamp(Math.sqrt(Math.max(3, resonator.breakAngleDeg ?? 12) / 12), 0.8, 1.18);
+    this.wetGain.gain.setTargetAtTime(mix * 0.68 * sizeGain * angleGain, this.context.currentTime, 0.04);
+    this.dryGain.gain.setTargetAtTime(0.88 - mix * 0.16, this.context.currentTime, 0.04);
   }
 
   /** Демпферная планка: быстро гасит все струны. */
